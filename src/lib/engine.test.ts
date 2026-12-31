@@ -18,9 +18,9 @@ function game(hand: string[] = [], expansion = true): Game {
   e.join(g, "h", "Hana");
   e.join(g, "s", "Sol");
   e.join(g, "s2", "Sam");
-  e.chooseRole(g, "h", "hider");
-  e.chooseRole(g, "s", "seeker");
-  e.chooseRole(g, "s2", "seeker");
+  e.chooseRole(g, "h", "hider", T0);
+  e.chooseRole(g, "s", "seeker", T0);
+  e.chooseRole(g, "s2", "seeker", T0);
   e.start(g, "medium", expansion, T0, rng);
   e.settle(g, min(0), rng);
   g.hand = hand.map((def, i) => ({ id: `x${i}`, def }));
@@ -152,8 +152,122 @@ describe("questions", () => {
     const g = game();
     ask(g, "thermometer-3-miles", min(0));
     expect(g.active!.deadline).toBeUndefined();
-    e.arrive(g, { lat: 37.86, lng: -122.27 }, min(40), rng);
+    e.arrive(g, { lat: 37.86, lng: -122.27 }, false, min(40), rng);
     expect(g.active!.deadline).toBe(min(45));
+  });
+});
+
+describe("thermometer", () => {
+  const near = { lat: 37.82, lng: -122.27 };
+  it("can't be ended before the distance is covered", () => {
+    const g = game();
+    ask(g, "thermometer-3-miles", min(0));
+    expect(() => e.arrive(g, near, false, min(10), rng)).toThrow("You've only traveled 1.38 of 3 miles.");
+    expect(g.active!.status).toBe("traveling");
+  });
+  it("can be ended anyway if the location is wrong, and says so to everyone", () => {
+    const g = game();
+    ask(g, "thermometer-3-miles", min(0));
+    e.arrive(g, near, true, min(10), rng);
+    expect(g.active!.status).toBe("open");
+    const seen = viewFor({ game: g, version: 1, positions: {} }, "h", min(10)).log;
+    expect(seen.some((x) => x.detail?.includes("1.38 of 3 miles"))).toBe(true);
+  });
+});
+
+describe("timeline", () => {
+  const see = (g: Game, id: string) => viewFor({ game: g, version: 1, positions: {} }, id, min(9)).log;
+  it("shows hiders every card, and seekers only what happened in the open", () => {
+    const g = game(["veto", "time-blue", "egg-partner", "time-red", "time-red"]);
+    ask(g, "matching-park", min(0));
+    e.answer(g, "Yes", undefined, min(1), rng);
+    const d = g.draws[0];
+    e.pick(g, d.id, [d.cards![0].id], min(1), rng);
+    e.discardCard(g, "x1", min(2), rng);
+    e.play(g, "x2", { pay: ["x3", "x4"] }, min(3), rng);
+    const cards = see(g, "h").filter((x) => x.kind === "card");
+    expect(cards).toHaveLength(4);
+    expect(cards.every((x) => x.to === "hider")).toBe(true);
+    const seeker = see(g, "s");
+    expect(seeker.some((x) => x.kind === "card")).toBe(false);
+    expect(seeker.filter((x) => x.kind === "question" || x.kind === "answer")).toHaveLength(2);
+    expect(seeker.filter((x) => x.kind === "curse")).toHaveLength(1);
+  });
+  it("credits whoever acted", () => {
+    const g = game(["time-blue"]);
+    const since = g.seq;
+    e.discardCard(g, "x0", min(1), rng);
+    e.credit(g, since, "Hana");
+    expect(g.log.filter((x) => x.by === "Hana")).toHaveLength(1);
+  });
+  it("marks where old answers stop counting after a move, and answers that may be lies", () => {
+    const g = game(["trickster", "divine-blessing", "move"]);
+    ask(g, "radar-1-mile", min(0));
+    e.answer(g, "No", undefined, min(9), rng);
+    e.play(g, "x0", { pay: ["x1"] }, min(9), rng);
+    ask(g, "radar-3-miles", min(9));
+    e.answer(g, "No", undefined, min(20), rng);
+    expect(g.history.map((a) => !!a.shaky)).toEqual([false, true]);
+    e.play(g, "x2", { note: "Rockridge" }, min(20), rng);
+    expect(viewFor({ game: g, version: 1, positions: {} }, "s", min(20)).beforeMove).toBe(2);
+  });
+});
+
+describe("automatic answers", () => {
+  const YES = "Yes";
+  it("sends the saved answer on time, with cards, whenever the next check happens", () => {
+    const g = game();
+    ask(g, "radar-1-mile", min(0));
+    e.setAuto(g, "radar-1-mile", YES, undefined, min(1));
+    expect(e.settle(g, min(4), rng)).toBe(false);
+    expect(g.active).not.toBeNull();
+    expect(e.settle(g, min(20), rng)).toBe(true);
+    expect(g.active).toBeNull();
+    expect(g.history[0]).toMatchObject({ status: "answered", answer: YES, late: false });
+    expect(g.draws[0].cards).toHaveLength(2);
+    expect(hiddenMs(g, min(20))).toBe(20 * e.MIN);
+  });
+  it("can be canceled or replaced by a normal answer", () => {
+    const g = game();
+    ask(g, "radar-1-mile", min(0));
+    e.setAuto(g, "radar-1-mile", YES, undefined, min(1));
+    e.cancelAuto(g, min(2));
+    e.settle(g, min(6), rng);
+    expect(g.active!.status).toBe("open");
+    e.answer(g, "No", undefined, min(6), rng);
+    expect(g.history[0].answer).toBe("No");
+  });
+  it("waits out a pause", () => {
+    const g = game();
+    ask(g, "radar-1-mile", min(0));
+    e.setAuto(g, "radar-1-mile", YES, undefined, min(1));
+    e.pause(g, min(2));
+    expect(e.settle(g, min(30), rng)).toBe(false);
+    e.resume(g, min(32));
+    e.settle(g, min(34), rng);
+    expect(g.active).not.toBeNull();
+    e.settle(g, min(35), rng);
+    expect(g.history[0].answer).toBe(YES);
+  });
+  it("is dropped when the question is swapped or vetoed", () => {
+    const g = game(["randomize", "veto"]);
+    ask(g, "radar-1-mile", min(0));
+    e.setAuto(g, "radar-1-mile", YES, undefined, min(1));
+    e.play(g, "x0", {}, min(1), rng);
+    expect(g.active!.auto).toBeUndefined();
+    expect(() => e.setAuto(g, "radar-1-mile", YES, undefined, min(1))).toThrow(e.RuleError);
+    e.setAuto(g, g.active!.qid, YES, undefined, min(1));
+    e.play(g, "x1", {}, min(2), rng);
+    expect(g.history[0].auto).toBeUndefined();
+  });
+  it("stays secret from seekers and the admin until it is sent", () => {
+    const g = game();
+    ask(g, "radar-1-mile", min(0));
+    e.setAuto(g, "radar-1-mile", "SECRET", undefined, min(1));
+    const see = (id: string | null) => JSON.stringify(viewFor({ game: g, version: 1, positions: {} }, id, min(1)));
+    expect(see("h").includes("SECRET")).toBe(true);
+    expect(see("s").includes("SECRET")).toBe(false);
+    expect(see(null).includes("SECRET")).toBe(false);
   });
 });
 

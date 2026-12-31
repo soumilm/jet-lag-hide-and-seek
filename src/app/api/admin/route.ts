@@ -29,8 +29,7 @@ function apply(g: Game, b: Record<string, unknown>, now: number): Game | void {
     case "role": {
       const p = g.players[String(b.player)];
       if (!p || (b.role !== "hider" && b.role !== "seeker")) throw new e.RuleError("Player not found.");
-      p.role = b.role;
-      return;
+      return e.setRole(g, p.id, b.role, now);
     }
     case "remove":
       delete g.players[String(b.player)];

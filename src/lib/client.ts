@@ -7,6 +7,19 @@ export const isLocal = () => typeof location !== "undefined" && /^(localhost|127
 /** On localhost every tab is its own player. Everywhere else, tabs share one session. */
 const storage = () => (isLocal() ? sessionStorage : localStorage);
 
+export function readSaved<T>(key: string): T | null {
+  try {
+    return JSON.parse(storage().getItem(key) ?? "null");
+  } catch {
+    return null;
+  }
+}
+export function save(key: string, value: unknown) {
+  try {
+    storage().setItem(key, JSON.stringify(value));
+  } catch {}
+}
+
 export function useSession(key: string) {
   const [token, setToken] = useState<string | null | undefined>(undefined);
   useEffect(() => setToken(storage().getItem(key)), [key]);
@@ -46,22 +59,42 @@ export async function api<T>(path: string, body: unknown, token?: string | null)
 
 const POLL_MS = 3000;
 
-export function useGame(token: string, endpoint: "action" | "admin", onSignedOut: () => void, loc?: LatLng | null) {
+/** `lost` means `loc` is only the last known spot, so it isn't shared as a live position. */
+export function useGame(token: string, endpoint: "action" | "admin", onSignedOut: () => void, loc?: LatLng | null, lost = false) {
   const [view, setView] = useState<View | null>(null);
+  const lastView = `hs:last-view:${endpoint}`;
   const [online, setOnline] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const offset = useRef(0);
   const locRef = useRef(loc);
   locRef.current = loc;
+  const lostRef = useRef(lost);
+  lostRef.current = lost;
   const signOut = useRef(onSignedOut);
   signOut.current = onSignedOut;
 
   const accept = useCallback((v: View) => {
     offset.current = v.now - Date.now();
     setOnline(true);
+    try {
+      storage().setItem(lastView, JSON.stringify({ token, offset: offset.current, view: v }));
+    } catch {}
     setView((old) => (old && v.version < old.version && v.now - old.now < 10_000 ? old : v));
-  }, []);
+  }, [lastView, token]);
+
+  /** If the server can't be reached after a refresh, the last thing it sent is better than nothing. */
+  const recall = useCallback(() => {
+    try {
+      const saved = JSON.parse(storage().getItem(lastView) ?? "null");
+      if (saved?.token !== token) return;
+      setView((v) => {
+        if (v) return v;
+        offset.current = saved.offset;
+        return saved.view;
+      });
+    } catch {}
+  }, [lastView, token]);
 
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout>;
@@ -72,7 +105,7 @@ export function useGame(token: string, endpoint: "action" | "admin", onSignedOut
       if (stopped || running || document.hidden) return;
       running = true;
       clearTimeout(timer);
-      const here = locRef.current;
+      const here = lostRef.current ? null : locRef.current;
       const due = here && (!sent || Date.now() - sent.at > 15_000 || milesBetween(sent.loc, here) > 0.006);
       try {
         const v = await api<View>("sync", due ? { loc: here } : {}, token);
@@ -83,6 +116,7 @@ export function useGame(token: string, endpoint: "action" | "admin", onSignedOut
         if (stopped) return;
         if (e instanceof ApiError && e.status === 401) return signOut.current();
         setOnline(false);
+        recall();
       } finally {
         running = false;
         if (!stopped) timer = setTimeout(tick, POLL_MS);
@@ -95,7 +129,7 @@ export function useGame(token: string, endpoint: "action" | "admin", onSignedOut
       clearTimeout(timer);
       document.removeEventListener("visibilitychange", tick);
     };
-  }, [token, accept]);
+  }, [token, accept, recall]);
 
   const act = useCallback(
     async (type: string, data: Record<string, unknown> = {}) => {
@@ -106,7 +140,7 @@ export function useGame(token: string, endpoint: "action" | "admin", onSignedOut
         return true;
       } catch (e) {
         if (e instanceof ApiError && e.status === 401) signOut.current();
-        else setError(e instanceof ApiError && e.status === 0 ? "No connection. That didn't go through." : (e as Error).message);
+        else setError(e instanceof ApiError && (e.status === 0 || e.status >= 500) ? "Can't reach the game, so that may not have gone through. If it's urgent, use the group chat." : (e as Error).message);
         return false;
       } finally {
         setBusy(false);
@@ -129,35 +163,59 @@ export function useNow(serverNow: () => number) {
   return Math.max(now, 0);
 }
 
-export type LocationState = { status: "waiting" | "ok" | "denied" | "unavailable"; loc: LatLng | null; fake: boolean };
+/** `at` is when this phone last had a real position. "lost" keeps that position. */
+export type LocationState = { status: "waiting" | "ok" | "lost" | "denied" | "unavailable"; loc: LatLng | null; at: number; fake: boolean };
 const FAKE_KEY = "hs:fake-location";
+const LAST_KEY = "hs:last-location";
+const LAST_FOR_MS = 60 * 60_000;
+const NOWHERE: LocationState = { status: "waiting", loc: null, at: 0, fake: false };
+
+function lastLocation(): Pick<LocationState, "loc" | "at"> | null {
+  try {
+    const last = JSON.parse(storage().getItem(LAST_KEY) ?? "null");
+    return last && Date.now() - last.at < LAST_FOR_MS ? last : null;
+  } catch {
+    return null;
+  }
+}
 
 export function useLocation(enabled: boolean) {
-  const [state, setState] = useState<LocationState>({ status: "waiting", loc: null, fake: false });
+  const [state, setState] = useState<LocationState>(NOWHERE);
   const [attempt, setAttempt] = useState(0);
   const fake = state.fake;
 
   const setFake = useCallback((loc: LatLng) => {
     if (!isLocal()) return;
     sessionStorage.setItem(FAKE_KEY, JSON.stringify(loc));
-    setState({ status: "ok", loc, fake: true });
+    setState({ status: "ok", loc, at: Date.now(), fake: true });
   }, []);
 
   useEffect(() => {
     if (!enabled || fake) return;
     const saved = isLocal() && sessionStorage.getItem(FAKE_KEY);
-    if (saved) return setState({ status: "ok", loc: JSON.parse(saved), fake: true });
-    if (!navigator.geolocation) return setState({ status: "unavailable", loc: null, fake: false });
+    if (saved) return setState({ status: "ok", loc: JSON.parse(saved), at: Date.now(), fake: true });
+    const fall = (denied: boolean) =>
+      setState((s) => {
+        const last = s.loc ? s : lastLocation();
+        return denied || !last ? { ...NOWHERE, status: denied ? "denied" : "unavailable" } : { status: "lost", loc: last.loc, at: last.at, fake: false };
+      });
+    if (!navigator.geolocation) return fall(false);
     const id = navigator.geolocation.watchPosition(
-      (p) => setState({ status: "ok", loc: { lat: p.coords.latitude, lng: p.coords.longitude }, fake: false }),
-      (e) => setState((s) => ({ ...s, loc: null, status: e.code === e.PERMISSION_DENIED ? "denied" : "unavailable" })),
+      (p) => {
+        const here = { loc: { lat: p.coords.latitude, lng: p.coords.longitude }, at: Date.now() };
+        try {
+          storage().setItem(LAST_KEY, JSON.stringify(here));
+        } catch {}
+        setState({ status: "ok", ...here, fake: false });
+      },
+      (e) => fall(e.code === e.PERMISSION_DENIED),
       { enableHighAccuracy: true, maximumAge: 5000, timeout: 30_000 },
     );
     return () => navigator.geolocation.clearWatch(id);
   }, [enabled, fake, attempt]);
 
   const retry = useCallback(() => {
-    setState({ status: "waiting", loc: null, fake: false });
+    setState(NOWHERE);
     setAttempt((n) => n + 1);
   }, []);
   return { ...state, setFake, retry };

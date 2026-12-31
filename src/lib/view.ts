@@ -5,7 +5,7 @@ import type { Card, Draw, Game, LatLng, Role } from "./types";
 
 const LIVE_MS = 45_000;
 
-type Shared = Pick<Game, "round" | "phase" | "size" | "expansion" | "hideEndsAt" | "seekAt" | "pausedAt" | "endedAt" | "endedFrom" | "endedBy" | "excludedMs" | "bonusMs" | "endgame" | "active" | "history" | "banned" | "disabledCat" | "curses" | "traps" | "move" | "log">;
+type Shared = Pick<Game, "round" | "phase" | "size" | "expansion" | "hideEndsAt" | "seekAt" | "pausedAt" | "endedAt" | "endedFrom" | "endedBy" | "excludedMs" | "bonusMs" | "endgame" | "active" | "history" | "beforeMove" | "banned" | "disabledCat" | "curses" | "traps" | "move" | "log">;
 
 export interface View extends Shared {
   version: number;
@@ -20,8 +20,8 @@ export interface View extends Shared {
 const live = (positions: Positions, id: string, now: number) => !!positions[id] && now - positions[id].at < LIVE_MS;
 
 function shared(g: Game): Shared {
-  const { round, phase, size, expansion, hideEndsAt, seekAt, pausedAt, endedAt, endedFrom, endedBy, excludedMs, bonusMs, endgame, active, history, banned, disabledCat, curses, traps, move, log } = g;
-  return { round, phase, size, expansion, hideEndsAt, seekAt, pausedAt, endedAt, endedFrom, endedBy, excludedMs, bonusMs, endgame, active, history, banned, disabledCat, curses, traps, move, log };
+  const { round, phase, size, expansion, hideEndsAt, seekAt, pausedAt, endedAt, endedFrom, endedBy, excludedMs, bonusMs, endgame, active, history, beforeMove, banned, disabledCat, curses, traps, move, log } = g;
+  return { round, phase, size, expansion, hideEndsAt, seekAt, pausedAt, endedAt, endedFrom, endedBy, excludedMs, bonusMs, endgame, active, history, beforeMove, banned, disabledCat, curses, traps, move, log };
 }
 
 /** What one person may see. Anything secret must be left out here, not hidden in the browser. */
@@ -31,7 +31,8 @@ export function viewFor({ game: g, version, positions }: Snapshot, playerId: str
   const seekers = Object.values(g.players).filter((p) => p.role === "seeker" && positions[p.id]);
   const view: View = {
     ...shared(g),
-    log: g.log.filter((e) => e.to === "all" || e.to === role).slice(-80),
+    active: g.active && role !== "hider" ? { ...g.active, auto: undefined } : g.active,
+    log: g.log.filter((e) => e.to === "all" || e.to === role),
     version,
     now,
     me,

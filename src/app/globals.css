@@ -74,7 +74,15 @@ input, select { width: 100%; min-height: 44px; padding: 8px 11px; font-size: 16p
 .locate { position: absolute; z-index: 1000; right: 10px; bottom: 26px; background: #fff; padding: 10px; box-shadow: 0 1px 5px #0006; }
 .locate svg { display: block; }
 .map-note { position: absolute; z-index: 1; left: 10px; top: 10px; max-width: calc(100% - 70px); background: #fff; padding: 8px 12px; border-radius: 6px; font-size: 14px; font-weight: 700; box-shadow: 0 1px 5px #0004; pointer-events: none; }
+.map-note.outline { z-index: 500; top: auto; bottom: 70px; }
 .map-note.dev { top: auto; bottom: 26px; background: #f2c744; }
+.ruled { position: absolute; z-index: 1; left: 10px; top: 10px; display: flex; flex-wrap: wrap; gap: 8px; max-width: calc(100% - 70px); }
+.ruled button { display: flex; align-items: center; gap: 7px; padding: 8px 13px; background: #fff; font-size: 14px; box-shadow: 0 1px 5px #0004; }
+.ruled [aria-pressed="true"] { background: #b3261e; color: #fff; }
+.ruled-list { list-style: none; padding: 0; }
+.ruled-list .check { align-items: start; padding: 10px 0; border-bottom: 1px solid var(--line); font-size: 15px; font-weight: 500; }
+.ruled-list span { display: grid; }
+.ruled-list small { font-size: 13px; color: var(--soft); }
 .leaflet-container { font: inherit; }
 .pin i { position: absolute; inset: 0; border-radius: 50%; border: 3px solid #fff; background: var(--pin); box-shadow: 0 1px 4px #0008; }
 .pin span { position: absolute; left: 50%; top: 24px; transform: translateX(-50%); white-space: nowrap; background: #fff; color: var(--ink); font-size: 13px; font-weight: 700; padding: 1px 6px; border-radius: 4px; box-shadow: 0 1px 3px #0005; }
@@ -91,6 +99,12 @@ input, select { width: 100%; min-height: 44px; padding: 8px 11px; font-size: 16p
 .active > p { display: flex; gap: 6px; align-items: center; }
 .active-head { display: flex; justify-content: space-between; gap: 12px; align-items: center; padding: 11px 16px; background: var(--tone); color: #fff; }
 .news { flex: none; max-height: 4.6em; overflow: hidden; padding: 9px 16px; background: var(--ink); color: #fff; font-size: 14px; font-weight: 600; }
+.hint { display: grid; gap: 3px; font-size: 15px; }
+.hint b { font-size: 17px; }
+.hint .check { background: #fbeec2; border-radius: 6px; padding: 6px 10px; font-weight: 600; }
+.picks { display: flex; flex-wrap: wrap; gap: 8px; }
+.picks button { background: #fff; box-shadow: inset 0 0 0 1.5px var(--line); }
+.picks [aria-pressed="true"] { background: var(--tone); color: #fff; box-shadow: none; }
 .active-head time { flex: none; font-size: 24px; font-weight: 800; font-variant-numeric: tabular-nums; }
 .active-head .late { background: #fff; color: #b3261e; padding: 0 8px; border-radius: 4px; }
 
@@ -144,9 +158,18 @@ input, select { width: 100%; min-height: 44px; padding: 8px 11px; font-size: 16p
 .curse time { font-variant-numeric: tabular-nums; }
 .curse .quiet { color: var(--ink); }
 .curse:not(.done) .reason { color: #fff; font-weight: 700; }
-.log { list-style: none; padding: 0; font-size: 14px; }
-.log li { display: grid; grid-template-columns: 76px 1fr; gap: 8px; padding: 7px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
-.log time { color: var(--soft); }
+.panel > .picks { --tone: var(--ink); }
+.timeline { list-style: none; padding: 0; }
+.timeline li { display: grid; grid-template-columns: 36px 1fr; gap: 4px 11px; padding: 11px 0; border-bottom: 1px solid var(--line); overflow-wrap: anywhere; }
+.timeline h2 { grid-column: 1 / -1; padding: 8px 0; }
+.timeline svg { width: 36px; height: 36px; padding: 8px; border-radius: 50%; background: var(--kind, var(--ink)); color: #fff; }
+.timeline [data-kind="question"] { --kind: var(--seeker); }
+.timeline [data-kind="answer"] { --kind: var(--hider); }
+.timeline [data-kind="card"] { --kind: #1f7a7a; }
+.timeline [data-kind="curse"] { --kind: #4f3b78; }
+.timeline p { font-weight: 600; }
+.timeline .reason { font-weight: 500; }
+.timeline small { font-size: 13px; color: var(--soft); }
 .score div { display: flex; justify-content: space-between; padding: 8px 0; border-bottom: 1px solid var(--line); }
 .score dd { font-weight: 800; font-variant-numeric: tabular-nums; }
 .score .total { font-size: 24px; font-weight: 800; border: 0; }

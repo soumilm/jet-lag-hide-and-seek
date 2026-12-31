@@ -7,7 +7,7 @@ import type { LatLng } from "@/lib/types";
 import type { View } from "@/lib/view";
 import { Board, TONES, totalFor } from "./Board";
 
-export function Questions({ view, act, busy, loc }: { view: View; act: Act; busy: boolean; loc: LatLng | null }) {
+export function Questions({ view, act, busy, loc, lost }: { view: View; act: Act; busy: boolean; loc: LatLng | null; lost: string | null }) {
   const [id, setId] = useState<string | null>(null);
   const [miles, setMiles] = useState("");
   if (!view.size) return <p className="empty">Questions appear when the admin starts the round.</p>;
@@ -33,9 +33,10 @@ export function Questions({ view, act, busy, loc }: { view: View; act: Act; busy
                 <p>{category(q.category).how}</p>
                 <p>Hiders have {answerMinutes(q, view.size)} minutes to answer, then draw {category(q.category).draw} cards and keep {category(q.category).keep}.</p>
                 {reminders.length > 0 && <p><b>Check your curses first. This question has extra conditions.</b></p>}
+                {lost && <p><b>{lost}</b></p>}
                 {custom && <label>Distance in miles<input inputMode="decimal" value={miles} onChange={(e) => setMiles(e.target.value)} /></label>}
                 <button className="primary" disabled={!!reason || busy || (custom && !(Number(miles) > 0))} onClick={() => act("ask", { question: q.id, miles: custom ? Number(miles) : undefined })}>
-                  {q.category === "thermometer" ? "Mark start and travel" : "Use this question"}
+                  {q.category === "thermometer" ? "Start thermometer here" : "Use this question"}
                 </button>
                 {reason && <p className="reason">{reason}</p>}
               </>

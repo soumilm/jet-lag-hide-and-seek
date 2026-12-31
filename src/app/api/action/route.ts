@@ -13,8 +13,12 @@ type Body = Record<string, unknown>;
 type Handler = (g: Game, b: Body, now: number, ctx: { id: string; loc?: LatLng; role: Role }) => void;
 const rng = Math.random;
 
+const guess = (v: unknown) => (v === "right" || v === "wrong" ? v : undefined);
+
 const HIDER: Record<string, Handler> = {
-  answer: (g, b, now) => e.answer(g, str(b.text), b.prediction === "right" || b.prediction === "wrong" ? b.prediction : undefined, now, rng),
+  answer: (g, b, now) => e.answer(g, str(b.text), guess(b.prediction), now, rng),
+  auto: (g, b, now) => e.setAuto(g, str(b.question), str(b.text), guess(b.prediction), now),
+  cancelAuto: (g, _, now) => e.cancelAuto(g, now),
   pick: (g, b, now) => e.pick(g, str(b.draw), strs(b.cards), now, rng),
   play: (g, b, now) => e.play(g, str(b.card), { pay: strs(b.pay), target: str(b.target), note: str(b.note), questions: strs(b.questions) }, now, rng),
   discard: (g, b, now) => e.discardCard(g, str(b.card), now, rng),
@@ -27,7 +31,7 @@ const HIDER: Record<string, Handler> = {
 };
 const SEEKER: Record<string, Handler> = {
   ask: (g, b, now, { id, loc }) => e.ask(g, id, str(b.question), loc, b.miles === undefined ? undefined : Number(b.miles), now, rng),
-  arrive: (g, _, now, { loc }) => e.arrive(g, loc, now, rng),
+  arrive: (g, b, now, { loc }) => e.arrive(g, loc, b.anyway === true, now, rng),
   cancel: (g, _, now) => e.cancelTravel(g, now),
 };
 const EITHER: Record<string, Handler> = {
@@ -45,13 +49,15 @@ export const POST = route(async (req, body) => {
     e.settle(g, now, rng);
     if (type === "role") {
       if (body.role !== "hider" && body.role !== "seeker") throw new e.RuleError("Pick a side.");
-      return e.chooseRole(g, id, body.role);
+      return e.chooseRole(g, id, body.role, now);
     }
     const { role } = player;
     if (!role) throw new e.RuleError("Pick a side first.");
     const allowed = { ...EITHER, ...(role === "hider" ? HIDER : SEEKER) };
     if (!Object.hasOwn(allowed, type)) throw new e.RuleError("Your side can't do that.");
+    const since = g.seq;
     allowed[type](g, body, now, { id, role, loc: isLatLng(body.loc) ? { lat: body.loc.lat, lng: body.loc.lng } : undefined });
+    e.credit(g, since, player.name);
   });
   return viewFor(snap, id, now);
 });

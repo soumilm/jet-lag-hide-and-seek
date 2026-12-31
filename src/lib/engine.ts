@@ -2,7 +2,7 @@ import { CARDS, type CurseCard, card, matches, title } from "./cards";
 import { activeQuestion, askBlock, gameNow, hiddenMs, questionBlock } from "./clock";
 import { milesBetween } from "./geo";
 import { CATEGORIES, CUSTOM_RADAR, QUESTIONS, answerMinutes, category, question } from "./questions";
-import { type ActiveCurse, type Card, type Draw, type Game, type LatLng, type Role, type Size, bySize } from "./types";
+import { type ActiveCurse, type Card, type Draw, type Game, type LatLng, type LogKind, type Role, type Size, bySize } from "./types";
 
 export class RuleError extends Error {}
 const must: (ok: unknown, message: string) => asserts ok = (ok, message) => {
@@ -38,9 +38,16 @@ const curseDef = (c: ActiveCurse) => card(c.def) as CurseCard;
 const hasCurse = (g: Game, id: string) => g.curses.some((c) => c.def === id && !c.clearedAt);
 const nextId = (g: Game, prefix: string) => `${prefix}${++g.seq}`;
 
-function log(g: Game, now: number, text: string, to: "all" | Role = "all") {
-  g.log.push({ id: ++g.seq, at: now, text, to });
-  if (g.log.length > 200) g.log.shift();
+const names = (cards: Card[]) => cards.map((c) => title(card(c.def))).join(", ");
+
+function log(g: Game, now: number, text: string, kind: LogKind = "game", to: "all" | Role = "all", detail?: string) {
+  g.log.push({ id: ++g.seq, at: now, text, to, kind, detail: detail || undefined });
+  if (g.log.length > 600) g.log.shift();
+}
+
+/** Credits a player with everything logged after `since`. */
+export function credit(g: Game, since: number, name: string) {
+  for (const entry of g.log) if (entry.id > since) entry.by = name;
 }
 
 // Lobby and admin
@@ -54,11 +61,16 @@ export function join(g: Game, id: string, name: string) {
   return (g.players[id] = { id, name: clean, role: null });
 }
 
-export function chooseRole(g: Game, id: string, role: Role) {
+export function chooseRole(g: Game, id: string, role: Role, now: number) {
   const p = g.players[id];
   must(p, "Player not found.");
   must(g.phase === "lobby" || !p.role, "Sides are locked during a round. Ask the admin to switch you.");
-  p.role = role;
+  setRole(g, id, role, now);
+}
+
+export function setRole(g: Game, id: string, role: Role, now: number) {
+  g.players[id].role = role;
+  if (g.phase !== "lobby") log(g, now, `${g.players[id].name} joined the ${role}s.`);
 }
 
 export function start(g: Game, size: Size, expansion: boolean, now: number, rng: Rng) {
@@ -151,10 +163,12 @@ export function settle(g: Game, now: number, rng: Rng): boolean {
     log(g, g.move.endsAt, "The move is over. Seekers can go again.");
     g.move = null;
   }
+  const a = g.active;
+  if (a?.status === "open" && a.auto && now >= a.deadline!) answer(g, a.auto.text, a.auto.prediction, a.deadline!, rng);
   for (const c of g.curses) {
     if (c.clearedAt || !c.endsAt || now < c.endsAt) continue;
     c.clearedAt = c.endsAt;
-    log(g, c.endsAt, `${curseDef(c).name} ended.`);
+    log(g, c.endsAt, `${curseDef(c).name} ended.`, "curse");
     if (c.def === "sniper") {
       g.unlimited = true;
       queueDraw(g, 5, 5, "Sniper");
@@ -190,15 +204,15 @@ function openDraws(g: Game, now: number, rng: Rng) {
     const d = g.draws[0];
     const cards = take(g, d.draw, rng);
     const keep = hasCurse(g, "divine-blessing") ? cards.length : Math.min(d.keep, cards.length);
-    g.seq++;
     if (keep < cards.length) {
       d.cards = cards;
       d.keep = keep;
+      if (d.kind === "keep") log(g, now, `${d.reason}: drew ${names(cards)}.`, "card", "hider", `Choose ${keep} to keep.`);
       return;
     }
     g.draws.shift();
     g.hand.push(...cards);
-    log(g, now, `${d.reason}: drew ${cards.map((c) => title(card(c.def))).join(", ") || "nothing, the deck is empty"}.`, "hider");
+    log(g, now, `${d.reason}: drew ${names(cards) || "nothing, the deck is empty"}.`, "card", "hider");
   }
 }
 
@@ -213,12 +227,12 @@ export function pick(g: Game, drawId: string, ids: string[], now: number, rng: R
   g.draws.shift();
   if (d.kind === "order") {
     g.deck.unshift(...cards);
-    log(g, now, "You reordered the top of the deck.", "hider");
+    log(g, now, "Reordered the top of the deck.", "card", "hider");
   } else {
     g.hand.push(...cards);
     if (d.kind === "search") g.deck = shuffle(rest, rng);
     else g.discard.push(...rest);
-    log(g, now, `${d.reason}: kept ${cards.map((c) => title(card(c.def))).join(", ")}.`, "hider");
+    log(g, now, `${d.reason}: kept ${names(cards)}.`, "card", "hider", d.kind === "keep" ? `Discarded ${names(rest)}.` : undefined);
   }
   openDraws(g, now, rng);
 }
@@ -228,7 +242,7 @@ export function manualDraw(g: Game, draw: number, keep: number, now: number, rng
   must(Number.isInteger(draw) && Number.isInteger(keep) && draw >= 1 && draw <= 10 && keep >= 1 && keep <= draw, "Draw 1 to 10 cards and keep at least one.");
   must(!g.noDraws, "Empty Mind stops you from drawing.");
   queueDraw(g, draw, keep, "Manual draw");
-  log(g, now, `Hiders made a manual draw: draw ${draw}, keep ${keep}.`);
+  log(g, now, `Hiders made a manual draw: draw ${draw}, keep ${keep}.`, "card");
   openDraws(g, now, rng);
 }
 
@@ -257,26 +271,34 @@ export function ask(g: Game, by: string, qid: string, loc: LatLng | undefined, c
   const base = { id: nextId(g, "q"), qid, by, miles, askedAt: now };
   if (q.category === "thermometer") {
     g.active = { ...base, status: "traveling", startLoc: loc };
-    log(g, now, `Seekers started a ${q.title} thermometer.`);
+    log(g, now, `Seekers started a ${q.miles}-mile thermometer.`, "question");
     return;
   }
   g.active = { ...base, status: "open", loc };
   openQuestion(g, now, rng);
 }
 
-export function arrive(g: Game, loc: LatLng | undefined, now: number, rng: Rng) {
+/** `anyway` skips the distance check, for when a phone's location is wrong. Everyone sees that it was used. */
+export function arrive(g: Game, loc: LatLng | undefined, anyway: boolean, now: number, rng: Rng) {
   must(g.phase === "seeking" && !g.pausedAt, "The game isn't running.");
   must(g.active?.status === "traveling", "No thermometer is in progress.");
   must(loc, "Your location is needed to ask a question.");
+  const needed = g.active.miles ?? 0;
+  const traveled = milesBetween(g.active.startLoc!, loc);
+  const distance = `${floorMiles(traveled)} of ${needed} miles`;
+  must(anyway || traveled >= needed, `You've only traveled ${distance}.`);
   g.active.loc = loc;
+  log(g, now, "Seekers ended the thermometer.", "question", "all", traveled >= needed ? `Traveled ${floorMiles(traveled)} miles in a straight line.` : `Their location showed ${distance}. They said it was wrong and ended it anyway.`);
   openQuestion(g, now, rng);
 }
+/** Rounds down, so a trip never looks finished before it is. */
+export const floorMiles = (miles: number) => (Math.floor(miles * 100) / 100).toFixed(2);
 
 export function cancelTravel(g: Game, now: number) {
   must(!g.pausedAt && g.active?.status === "traveling", "No thermometer is in progress.");
   must(!g.active.processed, "This thermometer was set by a randomize and can't be canceled.");
   g.active = null;
-  log(g, now, "Seekers canceled the thermometer.");
+  log(g, now, "Seekers canceled the thermometer.", "question");
 }
 
 function openQuestion(g: Game, now: number, rng: Rng) {
@@ -284,7 +306,7 @@ function openQuestion(g: Game, now: number, rng: Rng) {
   a.status = "open";
   a.askedAt = now;
   a.deadline = now + answerMinutes(question(a.qid), g.size!) * MIN;
-  log(g, now, `${g.players[a.by]?.name ?? "A seeker"} asked: ${questionLabel(a.qid, a.miles)}`);
+  log(g, now, `${g.players[a.by]?.name ?? "A seeker"} asked: ${questionLabel(a.qid, a.miles)}`, "question");
   if (a.processed) return;
   a.processed = true;
   a.free = g.nextFree;
@@ -294,26 +316,27 @@ function openQuestion(g: Game, now: number, rng: Rng) {
   const rolls: string[] = [];
   for (const c of g.curses) {
     if (c.clearedAt || c.left === undefined) continue;
+    if (c.def === "trickster") a.shaky = true;
     if (c.def === "overflowing-chalice") a.extraDraw = (a.extraDraw ?? 0) + 1;
     if (c.def === "void" || c.def === "chasm") {
       const roll = die(rng);
-      log(g, now, `${curseDef(c).name} rolled ${roll}${roll <= 4 ? "." : ", so nothing happens."}`);
+      log(g, now, `${curseDef(c).name} rolled ${roll}${roll <= 4 ? "." : ", so nothing happens."}`, "curse");
       if (roll <= 4) rolls.push(c.def);
     }
     if (--c.left === 0) {
       c.clearedAt = now;
-      log(g, now, `${curseDef(c).name} ended.`);
+      log(g, now, `${curseDef(c).name} ended.`, "curse");
     }
   }
   if (g.disabledCat) {
     g.disabledCat = pickOne(CATEGORIES, rng).id;
-    log(g, now, `Spotty Memory now disables ${category(g.disabledCat).name}.`);
+    log(g, now, `Spotty Memory now disables ${category(g.disabledCat).name}.`, "curse");
   }
   if (gilded) {
     g.gilded = null;
     const c = g.curses.find((x) => x.def === "gilded-inquiry" && !x.clearedAt);
     if (c) c.clearedAt = now;
-    log(g, now, "That was the Gilded Inquiry question.");
+    log(g, now, "That was the Gilded Inquiry question.", "curse");
     vetoActive(g, now);
     queueDraw(g, 3, 3, "Gilded Inquiry");
     openDraws(g, now, rng);
@@ -329,9 +352,9 @@ export const questionLabel = (qid: string, miles?: number) => {
 };
 
 function vetoActive(g: Game, now: number) {
-  g.history.push({ ...g.active!, status: "vetoed" });
+  g.history.push({ ...g.active!, status: "vetoed", auto: undefined });
   g.active = null;
-  log(g, now, "The question was vetoed.");
+  log(g, now, "The question was vetoed.", "answer");
 }
 
 const randomPool = (g: Game) => {
@@ -345,6 +368,7 @@ function randomizeActive(g: Game, now: number, rng: Rng) {
   const a = g.active!;
   a.qid = next.id;
   a.miles = next.miles;
+  a.auto = undefined;
   a.askedAt = now;
   if (next.category === "thermometer" && a.startLoc && a.loc && milesBetween(a.startLoc, a.loc) < (next.miles ?? 0)) {
     a.status = "traveling";
@@ -352,7 +376,25 @@ function randomizeActive(g: Game, now: number, rng: Rng) {
   } else {
     a.deadline = now + answerMinutes(next, g.size!) * MIN;
   }
-  log(g, now, `The question was randomized. New question: ${next.text}`);
+  log(g, now, `The question was randomized. New question: ${next.text}`, "question");
+}
+
+/** Saves an answer to send when the time is up. `qid` guards against a question that was swapped a moment ago. */
+export function setAuto(g: Game, qid: string, text: string, prediction: "right" | "wrong" | undefined, now: number) {
+  must(g.phase === "seeking" && !g.pausedAt, "The game isn't running.");
+  const a = g.active;
+  must(a?.status === "open" && a.qid === qid, "This question is no longer open.");
+  must(now < a.deadline!, "Time is up, so send the answer now.");
+  const clean = text.trim().slice(0, 200);
+  must(clean, "Choose an answer.");
+  a.auto = { text: clean, prediction };
+  log(g, now, `"${clean}" will be sent when the time is up.`, "answer", "hider");
+}
+
+export function cancelAuto(g: Game, now: number) {
+  must(g.active?.auto, "No answer is waiting to be sent.");
+  g.active.auto = undefined;
+  log(g, now, "The automatic answer was canceled.", "answer", "hider");
 }
 
 export function answer(g: Game, text: string, prediction: "right" | "wrong" | undefined, now: number, rng: Rng) {
@@ -363,9 +405,9 @@ export function answer(g: Game, text: string, prediction: "right" | "wrong" | un
   must(clean, "Enter an answer.");
   const late = now > a.deadline;
   if (late) g.excludedMs += now - a.deadline;
-  g.history.push({ ...a, status: "answered", answer: clean, late });
+  g.history.push({ ...a, status: "answered", answer: clean, late, auto: undefined });
   g.active = null;
-  log(g, now, `Hiders answered: ${clean}${late ? " (late, so no cards)" : ""}`);
+  log(g, now, `Hiders answered: ${clean}${late ? " (late, so no cards)" : ""}`, "answer", "all", questionLabel(a.qid, a.miles));
   if (late || a.free) return;
   if (!hasCurse(g, "soothsayer")) prediction = undefined;
   const cat = category(question(a.qid).category);
@@ -393,7 +435,7 @@ export function discardCard(g: Game, id: string, now: number, rng: Rng) {
   const c = g.hand.find((x) => x.id === id);
   must(c, "That card is no longer in your hand.");
   spend(g, [id]);
-  log(g, now, `Discarded ${title(card(c.def))}.`, "hider");
+  log(g, now, `Discarded ${title(card(c.def))}.`, "card", "hider");
   openDraws(g, now, rng);
 }
 
@@ -413,19 +455,20 @@ export function play(g: Game, id: string, opts: PlayOptions, now: number, rng: R
     must(station, "Enter a station.");
     g.hand.splice(g.hand.indexOf(held), 1);
     g.traps.push({ id: held.id, station, placedAt: now });
-    log(g, now, `Hiders placed a time trap at ${station}.`);
+    log(g, now, `Hiders placed a time trap at ${station}.`, "curse");
   } else if (def.id === "veto" || def.id === "randomize") {
     must(g.active?.status === "open", "Play this while a question is waiting for an answer.");
     must(now <= g.active.deadline!, "Time is up, so you have to answer this question.");
     must(def.id === "veto" || randomPool(g).length, "No unused questions are left in this category.");
     spend(g, [id]);
+    log(g, now, `Played ${title(def)}.`, "card", "hider");
     if (def.id === "veto") vetoActive(g, now);
     else randomizeActive(g, now, rng);
   } else if (def.id === "duplicate") {
     const target = g.hand.find((c) => c.id === opts.target);
     must(target && target.id !== id && target.def !== "duplicate", "Choose a card to copy.");
     held.def = target.def;
-    log(g, now, `Duplicate is now ${title(card(target.def))}.`, "hider");
+    log(g, now, `Duplicate is now ${title(card(target.def))}.`, "card", "hider");
   } else if (def.id === "move") {
     must(!g.endgame, "Move can't be played in the endgame.");
     must(!g.active, "Answer the current question first.");
@@ -433,16 +476,21 @@ export function play(g: Game, id: string, opts: PlayOptions, now: number, rng: R
     must(station, "Enter the station you're leaving.");
     for (const d of g.draws) g.discard.push(...(d.cards ?? []));
     g.draws = [];
+    const lost = g.hand.filter((c) => c !== held);
     spend(g, g.hand.map((c) => c.id));
+    log(g, now, "Played Move.", "card", "hider", lost.length ? `Discarded ${names(lost)}.` : undefined);
+    g.beforeMove = g.history.length;
     g.move = { startedAt: now, endsAt: now + bySize([10, 20, 60], g.size!) * MIN, station };
     log(g, now, `Hiders are moving. Their old station was ${station}. Seekers, stay where you are.`);
   } else if (def.kind === "powerup" && def.swap) {
     must(pay.length === def.swap[0], `Choose ${def.swap[0]} to discard.`);
     spend(g, [id, ...pay]);
+    log(g, now, `Played ${title(def)}.`, "card", "hider", `Discarded ${names(payCards as Card[])}.`);
     queueDraw(g, def.swap[1], def.swap[1], def.name);
   } else if (def.kind === "powerup" && def.expand) {
     spend(g, [id]);
     g.limitBonus += def.expand;
+    log(g, now, `Played ${title(def)}.`, "card", "hider", g.unlimited ? undefined : `You can now hold ${handLimit(g)} cards.`);
     queueDraw(g, def.expand, def.expand, def.name);
   } else {
     throw new RuleError("This card can't be played on its own.");
@@ -467,6 +515,7 @@ function castCurse(g: Game, held: Card, def: CurseCard, payCards: Card[], opts: 
   if (def.id === "passenger-princess") must(Object.values(g.players).filter((p) => p.role === "seeker").length > 1, "This needs at least two seekers.");
 
   const { cost } = def;
+  const before = g.hand.filter((c) => c !== held);
   const covered = payCards.length === 1 && payCards[0].def === "discard-me";
   if (cost.kind === "hand") {
     const rest = g.hand.filter((c) => c.id !== held.id);
@@ -480,17 +529,21 @@ function castCurse(g: Game, held: Card, def: CurseCard, payCards: Card[], opts: 
     spend(g, payCards.map((c) => c.id));
   }
   spend(g, [held.id]);
+  const paid = before.filter((c) => !g.hand.includes(c));
+  const secret = def.id === "gilded-inquiry" ? `Secret question: ${question(questions[0]).text}` : "";
+  log(g, now, `Played ${def.name}.`, "card", "hider", [paid.length ? `Paid with ${names(paid)}.` : "", secret].filter(Boolean).join(" "));
 
   if (cost.kind === "die") {
     const roll = die(rng);
-    if (!cost.ok.includes(roll)) return log(g, now, `You rolled ${roll}, so ${def.name} had no effect.`, "hider");
-    log(g, now, `You rolled ${roll}. ${def.name} takes effect.`, "hider");
+    if (!cost.ok.includes(roll)) return log(g, now, `You rolled ${roll}, so ${def.name} had no effect.`, "card", "hider");
+    log(g, now, `You rolled ${roll}. ${def.name} takes effect.`, "card", "hider");
   }
 
   const active: ActiveCurse = { id: nextId(g, "c"), def: def.id, note: opts.note?.trim().slice(0, 200) || undefined, castAt: now, left: def.questions };
   if (def.minutes) active.endsAt = now + bySize(def.minutes, size) * MIN;
   g.curses.push(active);
-  log(g, now, `Hiders cast ${def.name}.`);
+  const banned = def.id === "drained-brain" ? `Banned: ${questions.map((q) => question(q).text).join(" / ")}` : "";
+  log(g, now, `Hiders cast ${def.name}.`, "curse", "all", [active.note, banned].filter(Boolean).join(" "));
 
   switch (def.id) {
     case "impressionable-consumer":
@@ -505,6 +558,7 @@ function castCurse(g: Game, held: Card, def: CurseCard, payCards: Card[], opts: 
       break;
     case "spotty-memory":
       g.disabledCat = pickOne(CATEGORIES, rng).id;
+      log(g, now, `Spotty Memory disables ${category(g.disabledCat).name}.`, "curse");
       break;
     case "open-mind":
       g.unlimited = true;
@@ -541,7 +595,7 @@ export function clearCurse(g: Game, id: string, by: Role, now: number) {
   must(!["divine-blessing", "open-mind", "empty-mind", "drained-brain", "five-minute-king", "gilded-inquiry"].includes(c.def), "This curse can't be cleared.");
   c.clearedAt = now;
   if (c.def === "spotty-memory") g.disabledCat = null;
-  log(g, now, `${curseDef(c).name} was cleared by the ${by}s.`);
+  log(g, now, `${curseDef(c).name} was cleared by the ${by}s.`, "curse");
 }
 
 export function claimBonus(g: Game, id: string, now: number) {
@@ -551,7 +605,7 @@ export function claimBonus(g: Game, id: string, now: number) {
   must(c && bonus && !c.awarded, "That bonus was already claimed.");
   c.awarded = true;
   g.bonusMs += bySize(bonus, g.size!) * MIN;
-  log(g, now, `Hiders claimed ${bySize(bonus, g.size!)} minutes because ${curseDef(c).name} was broken.`);
+  log(g, now, `Hiders claimed ${bySize(bonus, g.size!)} minutes because ${curseDef(c).name} was broken.`, "curse");
 }
 
 export const trapMinutes = (g: Pick<Game, "pausedAt" | "endedAt" | "size">, placedAt: number, now: number) =>
@@ -565,7 +619,7 @@ export function springTrap(g: Game, id: string, now: number) {
   g.traps = g.traps.filter((x) => x !== t);
   g.discard.push({ id: t.id, def: "trap" });
   g.bonusMs += minutes * MIN;
-  log(g, now, `Seekers set off the time trap at ${t.station}. Hiders gained ${minutes} minutes.`);
+  log(g, now, `Seekers set off the time trap at ${t.station}. Hiders gained ${minutes} minutes.`, "curse");
 }
 
 export function setEndgame(g: Game, on: boolean, now: number) {

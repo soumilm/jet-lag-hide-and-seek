@@ -4,7 +4,7 @@ export interface CategoryDef { id: Category; name: string; letter: string; draw:
 export const CATEGORIES: CategoryDef[] = [
   { id: "matching", name: "Matching", letter: "M", draw: 3, keep: 1, minutes: [5, 5, 5], options: ["Yes", "No"], how: "Hiders compare their nearest one with the one nearest to your pin." },
   { id: "measuring", name: "Measuring", letter: "D", draw: 3, keep: 1, minutes: [5, 5, 5], options: ["Closer", "Farther"], how: "Hiders compare their distance with the distance from your pin." },
-  { id: "thermometer", name: "Thermometer", letter: "T", draw: 2, keep: 1, minutes: [5, 5, 5], options: ["Hotter", "Colder"], how: "Mark your start, travel at least this far in a straight line, then ask. Hotter means you ended up closer to the hiders." },
+  { id: "thermometer", name: "Thermometer", letter: "T", draw: 2, keep: 1, minutes: [5, 5, 5], options: ["Hotter", "Colder"], how: "Start it, travel at least this far from there in a straight line, then end it to ask. Hotter means you ended up closer to the hiders." },
   { id: "radar", name: "Radar", letter: "R", draw: 2, keep: 1, minutes: [5, 5, 5], options: ["Yes", "No"], how: "Uses your pin and where the hiders are right now, not their station." },
   { id: "photo", name: "Photo", letter: "P", draw: 1, keep: 1, minutes: [10, 10, 20], options: ["Sent in group chat"], how: "Hiders send the photo to the group chat, then mark it as sent here." },
   { id: "tentacles", name: "Tentacles", letter: "X", draw: 4, keep: 2, minutes: [5, 5, 5], options: ["Not within range"], how: "If the hiders are within range of your pin, they name the one they are nearest to. Otherwise they say they're out of range." },
@@ -29,7 +29,7 @@ export const QUESTIONS: Question[] = [
   ...list("matching", "Transit", ALL, [
     ...near("Commercial airport"),
     ["Transit line", "Does the transit line I'm riding stop at your station? Ask while moving, and send the list of stops."],
-    ["Station name length", "Does your station's name have the same number of letters as my nearest station's name?"],
+    ["Station name length", "Is your station's name the same length as my nearest station's name? Spaces and hyphens count."],
     ...near("Street or path"),
   ]),
   ...list("matching", "Borders", ALL, [

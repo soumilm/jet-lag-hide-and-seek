@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { type CurseCard, card } from "@/lib/cards";
-import { type Act, clockText, countdown, timeOfDay } from "@/lib/client";
+import { type Act, clockText, countdown } from "@/lib/client";
 import { gameNow } from "@/lib/clock";
 import { trapMinutes } from "@/lib/engine";
 import { bySize, sized } from "@/lib/types";
@@ -55,7 +55,7 @@ function Numbers({ view, act, busy }: { view: View; act: Act; busy: boolean }) {
   return (
     <details>
       <summary>Manual fixes</summary>
-      <p>For rulings the app can't judge. Seekers see these in the log.</p>
+      <p>For rulings the app can't judge. Seekers see these in the timeline.</p>
       {view.phase === "seeking" && (
         <div className="row">
           <label>Draw<input inputMode="numeric" value={draw} onChange={(e) => setDraw(e.target.value)} /></label>
@@ -105,11 +105,6 @@ export function Round({ view, act, busy, onSignOut }: { view: View; act: Act; bu
       <section>
         <h2>Players</h2>
         <PlayerList view={view} />
-      </section>
-      <section>
-        <h2>Log</h2>
-        <ol className="log">{[...view.log].reverse().map((e) => <li key={e.id}><time>{timeOfDay(e.at)}</time>{e.text}</li>)}</ol>
-        {!view.log.length && <p className="reason">Nothing has happened yet.</p>}
       </section>
       <button className="quiet" onClick={onSignOut}>Sign out</button>
     </div>

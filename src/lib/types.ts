@@ -29,6 +29,10 @@ export interface Asked {
   extraDraw?: number;
   answer?: string;
   late?: boolean;
+  /** An answer waiting to be sent when the time is up. Only hiders may see it. */
+  auto?: { text: string; prediction?: "right" | "wrong" };
+  /** Asked under Trickster, so the answer may be a lie. */
+  shaky?: boolean;
 }
 export interface ActiveCurse {
   id: string;
@@ -42,7 +46,8 @@ export interface ActiveCurse {
   awarded?: boolean;
 }
 export interface Trap { id: string; station: string; placedAt: number }
-export interface LogEntry { id: number; at: number; text: string; to: "all" | Role }
+export type LogKind = "game" | "question" | "answer" | "card" | "curse";
+export interface LogEntry { id: number; at: number; text: string; to: "all" | Role; kind?: LogKind; detail?: string; by?: string }
 
 export interface Game {
   round: number;
@@ -70,6 +75,8 @@ export interface Game {
   nextFree: boolean;
   active: Asked | null;
   history: Asked[];
+  /** How many questions were asked before the hiders last moved. Those answers no longer say where they are. */
+  beforeMove?: number;
   banned: string[];
   gilded: string | null;
   disabledCat: Category | null;
