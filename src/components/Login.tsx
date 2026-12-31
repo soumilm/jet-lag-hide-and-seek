@@ -22,7 +22,8 @@ export function Login({ admin, onToken }: { admin?: boolean; onToken: (token: st
       <form onSubmit={submit}>
         <h1>{admin ? "Game admin" : "Hide and seek"}</h1>
         <p>{admin ? "Start, pause and end rounds." : "One Bay Area. One team hiding, everyone else looking."}</p>
-        {!admin && <label>Your name<input name="name" required maxLength={24} autoComplete="nickname" /></label>}
+        {!admin && <label>Your name<input name="name" required maxLength={24} autoComplete="nickname" aria-describedby="name-hint" /></label>}
+        {!admin && <p id="name-hint" className="reason">Played already? Use the same name to get back in.</p>}
         <label>{admin ? "Admin password" : "Game password"}<input name="password" type="password" required autoComplete="current-password" /></label>
         {error && <p className="error" role="alert">{error}</p>}
         <button className="primary" disabled={busy}>{busy ? "Joining…" : admin ? "Sign in" : "Join"}</button>
